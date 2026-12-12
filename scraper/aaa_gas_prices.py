@@ -78,6 +78,19 @@ HEADERS = {
     "Accept-Language": "en-US,en;q=0.9",
 }
 
+# AAA replaces the page overnight, ET. Before that happens the page still shows
+# the previous day's figures, and a reading taken then would be filed under the
+# wrong date. Bounds measured from this repo's own record: a 01:34 ET read on
+# 2026-12-12 was still the 12-11 page (its "week ago" was 12-04's price, its
+# "month ago" 11-11's); reads at 06:49 and 06:51 ET were already fresh. The
+# gate sits just past the latest known-good bound rather than at it.
+REFRESH_SAFE_HOUR_ET = 7
+
+# Response headers worth seeing when a fetch is refused: they say who refused
+# it (origin, CDN, bot filter) and whether it is worth retrying.
+DIAGNOSTIC_HEADERS = ["server", "via", "retry-after", "cf-ray", "cf-mitigated",
+                      "x-cache", "x-amz-cf-id", "x-sucuri-id", "akamai-grn"]
+
 # Column order in the CSV. Grade keys match normalize_grade() output.
 GRADES = ["regular", "mid_grade", "premium", "diesel", "e85"]
 
@@ -135,7 +148,31 @@ def fetch(url: str = SOURCE_URL, attempts: int = 4, timeout: int = 30) -> str:
             return response.text
         except requests.RequestException as exc:
             last_error = exc
+            print(f"fetch attempt {attempt + 1}: {describe_failure(exc)}", file=sys.stderr)
     raise ScrapeError(f"could not fetch {url} after {attempts} attempts: {last_error}")
+
+
+def describe_failure(exc: requests.RequestException) -> str:
+    """One line on a failed fetch: the error, plus who answered and how.
+
+    A bare "403" cannot separate a blocked IP range from a rejected client;
+    the refusing server's headers and the first bytes of its body usually can.
+    """
+    response = getattr(exc, "response", None)
+    if response is None:
+        return str(exc)
+    headers = "; ".join(
+        f"{name}={response.headers[name]}"
+        for name in DIAGNOSTIC_HEADERS
+        if name in response.headers
+    )
+    body = re.sub(r"\s+", " ", response.text or "")[:200]
+    return f"{exc} [{headers or 'no identifying headers'}] body: {body!r}"
+
+
+def before_refresh(now_utc: datetime) -> bool:
+    """True while AAA's page may still be showing the previous day."""
+    return now_utc.astimezone(EASTERN).hour < REFRESH_SAFE_HOUR_ET
 
 
 def normalize(text: str) -> str:
@@ -292,6 +329,42 @@ def check_revision(rows: list[dict[str, str]], reading: Reading) -> str | None:
         return (
             f"revision: AAA now reports yesterday's regular as {claimed:.4f}, "
             f"we stored {stored:.4f} (delta {claimed - stored:+.4f})"
+        )
+    return None
+
+
+def stale_reason(rows: list[dict[str, str]], reading: Reading) -> str | None:
+    """Detect a page that has not rolled over to the reading's date yet.
+
+    The lag columns date the page independently of the clock: on a fresh page
+    "week ago" is the price from 7 days before the reading's date; on a page
+    left over from the previous day it is the price from 8 days before. So a
+    lag that matches the stored price one day further back than it should — and
+    not the day it should — means the page is yesterday's. Only directly
+    observed rows are compared; a lag with nothing stored to compare against
+    says nothing either way.
+    """
+    observed = {
+        r["date"]: as_float(r.get("regular"))
+        for r in rows
+        if r.get("date") and not (r.get("source_url") or "").startswith(BACKFILL_SOURCE)
+    }
+    day = date_cls.fromisoformat(reading.date)
+    for lag, days in (("yesterday", 1), ("week_ago", 7)):
+        claimed = reading.lags.get(lag)
+        if claimed is None:
+            continue
+        expected = observed.get((day - timedelta(days=days)).isoformat())
+        shifted = observed.get((day - timedelta(days=days + 1)).isoformat())
+        if shifted is None or abs(claimed - shifted) >= BACKFILL_WARN_DELTA:
+            continue
+        if expected is not None and abs(claimed - expected) < BACKFILL_WARN_DELTA:
+            continue  # price was flat across both days; not evidence
+        return (
+            f"AAA's '{lag.replace('_', ' ')}' figure ({claimed:.4f}) is the price "
+            f"stored for {day - timedelta(days=days + 1)}, one day further back "
+            f"than a {reading.date} page would show — the page has not rolled "
+            "over yet"
         )
     return None
 
@@ -463,6 +536,22 @@ def main(argv: list[str] | None = None) -> int:
         print(f"backfilled {len(added)} row(s)" + (f": {', '.join(added)}" if added else ""))
         return 0
 
+    now_utc = datetime.now(timezone.utc)
+    today = now_utc.astimezone(EASTERN).strftime("%Y-%m-%d")
+    if not (args.force or args.dry_run):
+        # Both checks come before the fetch, so the extra scheduled runs that
+        # exist to survive a late or refused one cost AAA nothing once the
+        # day's reading is in.
+        if any(r.get("date") == today for r in read_existing(args.out)):
+            print(f"{args.out} already has {today}; not fetching (use --force to overwrite)")
+            return 0
+        if before_refresh(now_utc):
+            print(
+                f"skipped: before {REFRESH_SAFE_HOUR_ET:02d}:00 ET the page may "
+                f"still show the previous day; a later run will take {today}"
+            )
+            return 0
+
     try:
         reading = scrape(args.url)
     except ScrapeError as exc:
@@ -477,7 +566,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.dry_run:
         return 0
 
-    warning = check_revision(read_existing(args.out), reading)
+    existing = read_existing(args.out)
+    stale = stale_reason(existing, reading)
+    if stale and not args.force:
+        print(f"skipped: {stale}; a later run will take {reading.date}", file=sys.stderr)
+        return 0
+
+    warning = check_revision(existing, reading)
     if warning:
         print(f"warning: {warning}", file=sys.stderr)
 

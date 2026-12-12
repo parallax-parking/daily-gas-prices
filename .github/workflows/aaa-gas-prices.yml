@@ -2,18 +2,26 @@ name: AAA national average
 
 on:
   schedule:
-    # 13:17 UTC daily = 9:17am ET in summer, 8:17am ET in winter. AAA posts the
-    # new national average early each morning ET.
+    # Four chances a day, not one. AAA posts the new national average early
+    # each morning ET; the first slot (13:17 UTC = 9:17am ET in summer, 8:17am
+    # in winter) is the intended read and the rest are spares.
     #
-    # The :17 is deliberate. Two reasons:
-    #   - Top-of-hour is where every other repo's cron lands, and GitHub drops
-    #     scheduled runs under load rather than queueing them indefinitely.
-    #   - Scheduled runs fire up to ~30 minutes late. If the effective read time
-    #     ever drifts across AAA's own refresh, we would capture pre- and
-    #     post-update values on different days — silently corrupting exactly the
-    #     digit this whole pipeline is built to measure. An off-peak minute
-    #     keeps the drift band away from the boundary.
-    - cron: "17 13 * * *"
+    # Why spares: by December 2026 GitHub was starting this job 5-22 hours
+    # after its nominal time, not the ~30 minutes this was first written for.
+    # With a single slot that cost a day outright (2026-12-01) and put one
+    # read at 01:34 ET, before AAA's refresh, filing the previous day's price
+    # under the new date. A refused fetch (six days of 403s, 12-05 to 12-11)
+    # likewise got exactly one try per day from one runner IP.
+    #
+    # The spares are safe because the scraper decides, not the clock: it
+    # exits before fetching when today's row already exists or when it is
+    # still too early in ET for the page to have rolled over, and the steps
+    # after it only run when a row was actually written. So a normal day is
+    # still one request to AAA and one commit.
+    #
+    # The :17 is deliberate: top-of-hour is where every other repo's cron
+    # lands, and GitHub drops scheduled runs under load.
+    - cron: "17 13,16,19,22 * * *"
   workflow_dispatch:
     inputs:
       force:
@@ -67,6 +75,19 @@ jobs:
             --out data/aaa_national_average.csv \
             ${{ inputs.force && '--force' || '' }}
 
+      # Everything below exists to process a new reading. Without this gate
+      # the spare scheduled runs would re-render CONTEXT.md (new timestamp)
+      # and commit it several times a day.
+      - name: Did a new reading land?
+        id: reading
+        run: |
+          if [ -n "$(git status --porcelain data/aaa_national_average.csv)" ]; then
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "new=false" >> "$GITHUB_OUTPUT"
+            echo "No new reading this run — nothing to score or forecast."
+          fi
+
       # Score BEFORE forecasting. Scoring consumes the reading that just
       # landed; forecasting takes that same reading as an input. Reversed, we
       # would be scoring a forecast against its own input — DESIGN.md §3
@@ -77,9 +98,11 @@ jobs:
       # page can never disagree with the report — same process, same joined
       # record.
       - name: Score yesterday's forecast
+        if: steps.reading.outputs.new == 'true'
         run: python forecast/score.py --out CONTEXT.md --site docs/index.html
 
       - name: Forecast tomorrow
+        if: steps.reading.outputs.new == 'true'
         run: python forecast/forecast.py --out data/forecasts.csv
 
       # Re-render only. The scoring pass above is the one invariant 4 cares
@@ -90,9 +113,11 @@ jobs:
       # This pass scores nothing new — tomorrow's forecast has no outcome yet —
       # it only lets the page show it.
       - name: Refresh the report with the new forecast
+        if: steps.reading.outputs.new == 'true'
         run: python forecast/score.py --out CONTEXT.md --site docs/index.html
 
       - name: Commit the new row
+        if: steps.reading.outputs.new == 'true'
         run: |
           if [ -z "$(git status --porcelain data CONTEXT.md docs)" ]; then
             echo "No change — already have today's reading."

@@ -15,8 +15,9 @@ so the job is safe to retry.
 ## Scheduling
 
 The scheduled run is [`.github/workflows/aaa-gas-prices.yml`](../.github/workflows/aaa-gas-prices.yml):
-GitHub Actions fires it at 13:00 UTC daily (9am ET in summer, 8am in winter),
-it scrapes, appends a row, and commits the CSV back to the repo. Nothing to
+GitHub Actions fires it four times a day from 13:17 UTC (9:17am ET in summer,
+8:17am in winter); the first run that gets a fresh page scrapes, appends a row,
+and commits the CSV back to the repo, and the rest exit without fetching. Nothing to
 host or keep running.
 
 Two things to know about Actions cron:
@@ -28,7 +29,7 @@ Two things to know about Actions cron:
   it's there you can dispatch it against any branch. To try it before merging,
   run it locally (below).
 - **Scheduled runs are best-effort.** GitHub delays or drops them under load,
-  usually by minutes but occasionally longer, and disables schedules entirely
+  by 5-22 hours on this repo in late 2026, and disables schedules entirely
   after 60 days of no repository activity. The daily commit generally counts as
   activity, but if the run has been quiet for a while, check the Actions tab.
   Because the reading is keyed by date, a skipped day is a gap, not a
@@ -80,7 +81,9 @@ AAA has no public API, so this parses the page. Two failure modes, both loud —
 the script exits non-zero and the Actions run goes red:
 
 - **403 on fetch.** AAA blocks non-browser clients; the script already sends a
-  browser `User-Agent`. If they tighten this further, the fix is a headless
+  browser `User-Agent`. Each failed attempt logs the refusing server's
+  identifying headers and the start of its body, which is what tells a blocked
+  runner IP range from a rejected client. If they tighten this further, the fix is a headless
   browser rather than a header tweak.
 - **"no 'Current Avg.' row found".** The page layout moved. The parser matches
   on table *shape* (a fuel-grade header plus a row labelled "Current Avg.")
@@ -88,4 +91,17 @@ the script exits non-zero and the Actions run goes red:
   Save a copy of the new page into `tests/fixtures/` and update
   `parse_national_average()`.
 
-Please keep it to one request a day — the data only changes daily anyway.
+Please keep it to one request a day — the data only changes daily anyway. The
+workflow is scheduled four times a day, but the script exits before fetching
+once today's row exists, so the spare runs only reach AAA when an earlier one
+was late, refused, or too early.
+
+Two guards keep a reading from being filed under the wrong date, because AAA's
+page still shows the previous day until its overnight (ET) refresh:
+
+- before 07:00 ET the script does not fetch at all;
+- after fetching, it compares AAA's own "yesterday" and "week ago" figures with
+  the stored series, and refuses a page whose lags sit one day further back
+  than they should.
+
+Both print `skipped: ...` and exit 0, leaving the date for a later run.
