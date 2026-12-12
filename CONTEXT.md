@@ -1,6 +1,6 @@
 # CONTEXT.md
 
-_Regenerated 2026-12-04T21:30:02+00:00 by `forecast/score.py`. Do not hand-edit._
+_Regenerated 2026-12-12T06:34:36+00:00 by `forecast/score.py`. Do not hand-edit._
 
 This file is the working state of a daily gas-price forecast calibration loop. It is written for two readers: a human skimming, and a fresh Claude session with no memory of this project. If you are the latter, read DESIGN.md next — it holds the reasoning, the rejected alternatives, and the invariants.
 
@@ -12,12 +12,12 @@ The target is always the **change** in price, never the level, and thresholds ar
 
 ## Data on hand
 
-- Observations: **133**
-- Range: `2026-07-24` to `2026-12-04`
-- Gaps: **1** — [(datetime.date(2026, 11, 30), datetime.date(2026, 12, 2))]
-- Forecasts written: **127**
+- Observations: **134**
+- Range: `2026-07-24` to `2026-12-12`
+- Gaps: **2** — [(datetime.date(2026, 11, 30), datetime.date(2026, 12, 2)), (datetime.date(2026, 12, 4), datetime.date(2026, 12, 12))]
+- Forecasts written: **128**
 - Forecasts scored: **125**
-- Awaiting outcome: **2**
+- Awaiting outcome: **3**
 
 Most recent scored call — `2026-12-04` (`prior` mode): predicted **-0.58c**, actual **-0.72c**, error **-0.14c**.
 
