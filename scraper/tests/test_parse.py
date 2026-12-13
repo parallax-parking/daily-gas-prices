@@ -15,10 +15,14 @@ from aaa_gas_prices import (  # noqa: E402
     Reading,
     ScrapeError,
     backfill,
+    before_refresh,
     check_revision,
+    describe_failure,
+    main,
     parse_fuel_gauge,
     parse_national_average,
     read_existing,
+    stale_reason,
     write_csv,
 )
 
@@ -331,3 +335,102 @@ class WeekAgoBackfill(unittest.TestCase):
             first = backfill(path)
             self.assertTrue(first)
             self.assertEqual(backfill(path), [])
+
+
+class RefreshBoundary(unittest.TestCase):
+    """A read before AAA's overnight refresh is yesterday's page, not today's."""
+
+    def at(self, iso):
+        from datetime import datetime
+
+        return datetime.fromisoformat(iso)
+
+    def test_small_hours_eastern_are_too_early(self):
+        # 06:34 UTC in December is 01:34 ET — the read that mislabelled 12-12.
+        self.assertTrue(before_refresh(self.at("2026-12-12T06:34:35+00:00")))
+
+    def test_daytime_and_evening_eastern_are_fine(self):
+        self.assertFalse(before_refresh(self.at("2026-12-04T21:30:01+00:00")))
+        # 03:54 UTC is 22:54 ET the evening before: late, but still that day.
+        self.assertFalse(before_refresh(self.at("2026-12-01T03:54:18+00:00")))
+
+    def test_follows_daylight_saving(self):
+        # 10:30 UTC is 06:30 EDT in July but 05:30 EST in December.
+        self.assertTrue(before_refresh(self.at("2026-07-30T10:30:00+00:00")))
+        self.assertFalse(before_refresh(self.at("2026-07-30T11:00:00+00:00")))
+
+
+class StalePage(unittest.TestCase):
+    def rows(self, **prices):
+        return [
+            {"date": d.replace("_", "-")[1:], "regular": f"{p:.4f}", "source_url": "x"}
+            for d, p in prices.items()
+        ]
+
+    def reading(self, date, **lags):
+        return Reading(
+            date=date, prices={"regular": 3.4514},
+            retrieved_at_utc="2026-12-12T06:34:35+00:00", lags=lags,
+        )
+
+    def test_flags_the_2026_12_12_read(self):
+        # Week-ago should be 12-05 (never observed) but equals 12-04 exactly.
+        rows = self.rows(_2026_12_03=3.5028, _2026_12_04=3.4956)
+        reason = stale_reason(rows, self.reading("2026-12-12", yesterday=3.4631, week_ago=3.4956))
+        self.assertIn("2026-12-04", reason)
+
+    def test_fresh_page_passes(self):
+        rows = self.rows(_2026_11_26=3.5554, _2026_11_27=3.5476, _2026_12_03=3.5028)
+        reading = self.reading("2026-12-04", yesterday=3.5028, week_ago=3.5476)
+        self.assertIsNone(stale_reason(rows, reading))
+
+    def test_flat_price_is_not_evidence(self):
+        rows = self.rows(_2026_12_02=3.5000, _2026_12_03=3.5000)
+        self.assertIsNone(stale_reason(rows, self.reading("2026-12-04", yesterday=3.5000)))
+
+    def test_silent_with_nothing_to_compare(self):
+        self.assertIsNone(stale_reason([], self.reading("2026-12-12", week_ago=3.4956)))
+
+    def test_ignores_backfilled_rows(self):
+        rows = self.rows(_2026_12_04=3.4956)
+        rows[0]["source_url"] = BACKFILL_SOURCE + "regular_yesterday"
+        self.assertIsNone(stale_reason(rows, self.reading("2026-12-12", week_ago=3.4956)))
+
+
+class SkipsWithoutFetching(unittest.TestCase):
+    """Extra scheduled runs must not hit AAA once the day's row exists."""
+
+    def test_existing_row_short_circuits_before_the_network(self):
+        from datetime import datetime, timezone
+        from unittest import mock
+        from zoneinfo import ZoneInfo
+
+        today = datetime.now(timezone.utc).astimezone(ZoneInfo("America/New_York"))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "out.csv"
+            write_csv(path, Reading(
+                date=today.strftime("%Y-%m-%d"), prices={"regular": 3.5},
+                retrieved_at_utc="x",
+            ))
+            with mock.patch("aaa_gas_prices.fetch", side_effect=AssertionError("fetched")):
+                self.assertEqual(main(["--out", str(path)]), 0)
+
+
+class FailureDiagnostics(unittest.TestCase):
+    def test_reports_who_refused(self):
+        import requests
+
+        response = requests.Response()
+        response.status_code = 403
+        response.headers["Server"] = "cloudflare"
+        response.headers["CF-RAY"] = "abc123"
+        response._content = b"<html>Access   denied</html>"
+        text = describe_failure(requests.HTTPError("403 Client Error", response=response))
+        self.assertIn("server=cloudflare", text)
+        self.assertIn("cf-ray=abc123", text)
+        self.assertIn("Access denied", text)
+
+    def test_survives_errors_with_no_response(self):
+        import requests
+
+        self.assertEqual(describe_failure(requests.ConnectionError("reset")), "reset")
