@@ -1,6 +1,6 @@
 # CONTEXT.md
 
-_Regenerated 2026-12-20T17:44:47+00:00 by `forecast/score.py`. Do not hand-edit._
+_Regenerated 2026-12-21T21:40:14+00:00 by `forecast/score.py`. Do not hand-edit._
 
 This file is the working state of a daily gas-price forecast calibration loop. It is written for two readers: a human skimming, and a fresh Claude session with no memory of this project. If you are the latter, read DESIGN.md next — it holds the reasoning, the rejected alternatives, and the invariants.
 
@@ -12,14 +12,14 @@ The target is always the **change** in price, never the level, and thresholds ar
 
 ## Data on hand
 
-- Observations: **143**
-- Range: `2026-07-24` to `2026-12-20`
+- Observations: **144**
+- Range: `2026-07-24` to `2026-12-21`
 - Gaps: **2** — [(datetime.date(2026, 12, 5), datetime.date(2026, 12, 10)), (datetime.date(2026, 12, 12), datetime.date(2026, 12, 16))]
-- Forecasts written: **134**
-- Forecasts scored: **131**
+- Forecasts written: **135**
+- Forecasts scored: **132**
 - Awaiting outcome: **3**
 
-Most recent scored call — `2026-12-20` (`prior` mode): predicted **-0.69c**, actual **-0.67c**, error **+0.02c**.
+Most recent scored call — `2026-12-21` (`prior` mode): predicted **-0.64c**, actual **-0.21c**, error **+0.43c**.
 
 ## What the model is keying on
 
@@ -80,41 +80,41 @@ Judge this system on the `> +0c` row, secondarily `±1c`. The ±2c thresholds ro
 | 0.7–0.9 | 64 | 0.801 | 0.828 | +2.7pp |
 | 0.9–1.0 | 51 | 0.955 | 1.000 | +4.5pp |
 
-### mode = `prior` (n = 38)
+### mode = `prior` (n = 39)
 
-- Effective n, by error correlation: **9.3** (lag-1 r = +0.61)
-- Effective n, by price-change correlation: **8.2** (lag-1 r = +0.65)
-- **Gating on the lower: n_eff = 8.2** (the outcome figure).
+- Effective n, by error correlation: **9.6** (lag-1 r = +0.60)
+- Effective n, by price-change correlation: **8.4** (lag-1 r = +0.65)
+- **Gating on the lower: n_eff = 8.4** (the outcome figure).
 - The two figures are close, which means the model is not yet removing much of the day-to-day overlap between consecutive forecasts.
 
-- **Nothing is concludable at n_eff = 8.2.** The numbers below are recorded so the series exists, not because they support a claim. Do not quote them as skill.
+- **Nothing is concludable at n_eff = 8.4.** The numbers below are recorded so the series exists, not because they support a claim. Do not quote them as skill.
 
 | threshold | Brier | vs 0.25 | base rate | n |
 |---|---|---|---|---|
-| > -2c | 0.0355 | +0.2145 | 0.97 | 38 |
-| > -1c | 0.1281 | +0.1219 | 0.82 | 38 |
-| > +0c **(headline)** | 0.2362 | +0.0138 | 0.32 | 38 |
-| > +1c | 0.0985 | +0.1515 | 0.11 | 38 |
-| > +2c | 0.0766 | +0.1734 | 0.08 | 38 |
+| > -2c | 0.0356 | +0.2144 | 0.97 | 39 |
+| > -1c | 0.1292 | +0.1208 | 0.82 | 39 |
+| > +0c **(headline)** | 0.2332 | +0.0168 | 0.31 | 39 |
+| > +1c | 0.0965 | +0.1535 | 0.10 | 39 |
+| > +2c | 0.0747 | +0.1753 | 0.08 | 39 |
 
 Judge this system on the `> +0c` row, secondarily `±1c`. The ±2c thresholds routinely resolve before they are asked — a Brier near zero against a base rate of 0 or 1 measures nothing. **Do not average across the grid and quote the result as 'the Brier score'.**
 
 **Predictive distribution**
 
-- PIT mean: **0.450** (target 0.500)
-- 80% interval coverage: **81.6%** (target 80.0%)
-- Residual sd 1.17c vs claimed sigma 1.11c (ratio 1.06)
-- Spread check: **held** at n_eff = 8.2 (needs 20). Errors currently look close to the claimed sigma, but that comparison is not yet evidence.
+- PIT mean: **0.454** (target 0.500)
+- 80% interval coverage: **82.1%** (target 80.0%)
+- Residual sd 1.16c vs claimed sigma 1.12c (ratio 1.03)
+- Spread check: **held** at n_eff = 8.4 (needs 20). Errors currently look close to the claimed sigma, but that comparison is not yet evidence.
 
 **Reliability** (pooled across thresholds; bins with n<3 suppressed)
 
 | bin | n | predicted | observed | gap |
 |---|---|---|---|---|
-| 0.0–0.1 | 44 | 0.036 | 0.091 | +5.5pp |
-| 0.1–0.3 | 36 | 0.183 | 0.111 | -7.2pp |
-| 0.3–0.5 | 19 | 0.417 | 0.211 | -20.7pp |
-| 0.5–0.7 | 22 | 0.567 | 0.500 | -6.7pp |
-| 0.7–0.9 | 38 | 0.824 | 0.895 | +7.1pp |
+| 0.0–0.1 | 45 | 0.036 | 0.089 | +5.3pp |
+| 0.1–0.3 | 37 | 0.182 | 0.108 | -7.4pp |
+| 0.3–0.5 | 20 | 0.414 | 0.200 | -21.4pp |
+| 0.5–0.7 | 23 | 0.568 | 0.522 | -4.6pp |
+| 0.7–0.9 | 39 | 0.823 | 0.897 | +7.4pp |
 | 0.9–1.0 | 31 | 0.975 | 0.968 | -0.7pp |
 
 ## Flagged regime windows
