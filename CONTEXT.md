@@ -1,6 +1,6 @@
 # CONTEXT.md
 
-_Regenerated 2026-12-29T20:47:00+00:00 by `forecast/score.py`. Do not hand-edit._
+_Regenerated 2026-12-30T20:14:14+00:00 by `forecast/score.py`. Do not hand-edit._
 
 This file is the working state of a daily gas-price forecast calibration loop. It is written for two readers: a human skimming, and a fresh Claude session with no memory of this project. If you are the latter, read DESIGN.md next — it holds the reasoning, the rejected alternatives, and the invariants.
 
@@ -12,31 +12,31 @@ The target is always the **change** in price, never the level, and thresholds ar
 
 ## Data on hand
 
-- Observations: **152**
-- Range: `2026-07-24` to `2026-12-29`
+- Observations: **153**
+- Range: `2026-07-24` to `2026-12-30`
 - Gaps: **2** — [(datetime.date(2026, 12, 5), datetime.date(2026, 12, 10)), (datetime.date(2026, 12, 12), datetime.date(2026, 12, 16))]
-- Forecasts written: **143**
-- Forecasts scored: **140**
+- Forecasts written: **144**
+- Forecasts scored: **141**
 - Awaiting outcome: **3**
 
-Most recent scored call — `2026-12-29` (`model` mode): predicted **-0.17c**, actual **-0.58c**, error **-0.41c**.
+Most recent scored call — `2026-12-30` (`model` mode): predicted **-0.33c**, actual **+0.80c**, error **+1.13c**.
 
 ## What the model is keying on
 
-Standardised ridge coefficients, refit on all **133** training rows available today. Units are cents of predicted next-day change per one standard deviation of the feature, so the magnitudes are directly comparable to each other.
+Standardised ridge coefficients, refit on all **134** training rows available today. Units are cents of predicted next-day change per one standard deviation of the feature, so the magnitudes are directly comparable to each other.
 
 | feature | weight | what it is |
 |---|---|---|
-| `d1` | +1.181 | yesterday's change |
-| `d2` | -0.569 | the change 2 days ago |
-| `wk` | +0.344 | 7-day change |
-| `ma7` | +0.344 | mean of the last 7 daily changes |
-| `ma3` | +0.199 | mean of the last 3 daily changes |
-| `vol7` | -0.089 | volatility of the last 7 daily changes |
-| `d3` | -0.082 | the change 3 days ago |
-| `dow` | -0.071 | day of week (of the target) |
+| `d1` | +1.176 | yesterday's change |
+| `d2` | -0.566 | the change 2 days ago |
+| `ma7` | +0.350 | mean of the last 7 daily changes |
+| `wk` | +0.350 | 7-day change |
+| `ma3` | +0.197 | mean of the last 3 daily changes |
+| `vol7` | -0.102 | volatility of the last 7 daily changes |
+| `d3` | -0.087 | the change 3 days ago |
+| `dow` | -0.074 | day of week (of the target) |
 
-Largest: `d1` at +1.181, 2.1× the next-largest (`d2`).
+Largest: `d1` at +1.176, 2.1× the next-largest (`d2`).
 
 DESIGN.md §10 found on weekly data that last period's change dominates everything else by roughly 3×, with the mechanism being staggered repricing — stations don't all move at once, so a shock keeps propagating for days. **If `d1` is not on top here, that is a genuine finding about daily data**, not a bug: it would mean the daily dynamics differ from the weekly ones this design was built on. Worth investigating before trusting the forecasts.
 
@@ -44,41 +44,41 @@ DESIGN.md §10 found on weekly data that last period's change dominates everythi
 
 `prior` and `model` rows are reported separately and never pooled. Prior-mode rows are bootstrap output and say nothing about model skill.
 
-### mode = `model` (n = 99)
+### mode = `model` (n = 100)
 
-- Effective n, by error correlation: **90.2** (lag-1 r = +0.05)
-- Effective n, by price-change correlation: **13.6** (lag-1 r = +0.76)
-- **Gating on the lower: n_eff = 13.6** (the outcome figure).
+- Effective n, by error correlation: **91.7** (lag-1 r = +0.04)
+- Effective n, by price-change correlation: **13.9** (lag-1 r = +0.76)
+- **Gating on the lower: n_eff = 13.9** (the outcome figure).
 
-- **Nothing is concludable at n_eff = 13.6.** The numbers below are recorded so the series exists, not because they support a claim. Do not quote them as skill.
+- **Nothing is concludable at n_eff = 13.9.** The numbers below are recorded so the series exists, not because they support a claim. Do not quote them as skill.
 
 | threshold | Brier | vs 0.25 | base rate | n |
 |---|---|---|---|---|
-| > -2c | 0.1158 | +0.1342 | 0.76 | 99 |
-| > -1c | 0.1244 | +0.1256 | 0.57 | 99 |
-| > +0c **(headline)** | 0.1266 | +0.1234 | 0.30 | 99 |
-| > +1c | 0.0888 | +0.1612 | 0.13 | 99 |
-| > +2c | 0.0560 | +0.1940 | 0.08 | 99 |
+| > -2c | 0.1147 | +0.1353 | 0.76 | 100 |
+| > -1c | 0.1241 | +0.1259 | 0.57 | 100 |
+| > +0c **(headline)** | 0.1290 | +0.1210 | 0.31 | 100 |
+| > +1c | 0.0881 | +0.1619 | 0.13 | 100 |
+| > +2c | 0.0554 | +0.1946 | 0.08 | 100 |
 
 Judge this system on the `> +0c` row, secondarily `±1c`. The ±2c thresholds routinely resolve before they are asked — a Brier near zero against a base rate of 0 or 1 measures nothing. **Do not average across the grid and quote the result as 'the Brier score'.**
 
 **Predictive distribution**
 
-- PIT mean: **0.466** (target 0.500)
-- 80% interval coverage: **91.9%** (target 80.0%)
+- PIT mean: **0.470** (target 0.500)
+- 80% interval coverage: **92.0%** (target 80.0%)
 - Residual sd 1.99c vs claimed sigma 1.57c (ratio 1.27)
-- Spread check: **held** at n_eff = 13.6 (needs 20). Errors currently look wider than the claimed sigma, but that comparison is not yet evidence.
+- Spread check: **held** at n_eff = 13.9 (needs 20). Errors currently look wider than the claimed sigma, but that comparison is not yet evidence.
 
 **Reliability** (pooled across thresholds; bins with n<3 suppressed)
 
 | bin | n | predicted | observed | gap |
 |---|---|---|---|---|
-| 0.0–0.1 | 135 | 0.033 | 0.015 | -1.9pp |
-| 0.1–0.3 | 95 | 0.197 | 0.105 | -9.2pp |
-| 0.3–0.5 | 67 | 0.387 | 0.209 | -17.8pp |
-| 0.5–0.7 | 74 | 0.603 | 0.581 | -2.2pp |
+| 0.0–0.1 | 136 | 0.033 | 0.015 | -1.9pp |
+| 0.1–0.3 | 96 | 0.196 | 0.104 | -9.2pp |
+| 0.3–0.5 | 68 | 0.387 | 0.221 | -16.6pp |
+| 0.5–0.7 | 75 | 0.604 | 0.587 | -1.7pp |
 | 0.7–0.9 | 70 | 0.803 | 0.843 | +3.9pp |
-| 0.9–1.0 | 54 | 0.954 | 1.000 | +4.6pp |
+| 0.9–1.0 | 55 | 0.953 | 1.000 | +4.7pp |
 
 ### mode = `prior` (n = 41)
 
@@ -128,7 +128,7 @@ Upward run with three single-day moves past +5c (09-09, 09-10, 09-17) after roug
 - Observed days in window: **13**
 - Largest single-day move: **+7.31c** on `2026-09-09`
 - Cumulative change, last close before the window to its last day: **+32.56c**
-- `model` mode: 13 scored forecast(s) inside, mean absolute error 1.69c (mean error +0.64c, i.e. the model undershot on average) vs 0.73c across the 86 model-mode row(s) outside every flagged window.
+- `model` mode: 13 scored forecast(s) inside, mean absolute error 1.69c (mean error +0.64c, i.e. the model undershot on average) vs 0.74c across the 87 model-mode row(s) outside every flagged window.
 
 ## Known limitations
 
